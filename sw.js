@@ -1,8 +1,11 @@
-const CACHE='pomfit-v83';
+const CACHE='pomfit-v84';
 const CORE=[
-  './?v=83',
+  './?v=84',
   './styles.css?v=83',
-  './app.js?v=83',
+  './app.js?v=84',
+  './portions.js?v=84',
+  './calorie-gap.js?v=84',
+  './sync-hotfix.js?v=84',
   './data.js?v=83',
   './manifest.webmanifest',
   './icon.svg',
@@ -46,7 +49,7 @@ self.addEventListener('fetch',event=>{
         return resp;
       }catch{
         return (await caches.match(req))
-          || (await caches.match('./?v=83'))
+          || (await caches.match('./?v=84'))
           || new Response('PomFit is temporarily offline. Reopen when connected.',{
             status:503,
             headers:{'Content-Type':'text/plain'}
