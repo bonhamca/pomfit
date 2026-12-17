@@ -9,7 +9,7 @@ const supabase=createClient(
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let session,profile,household,shared,personal,householdProfiles=[],channels=[];
-const APP_VERSION=83;
+const APP_VERSION=84;
 let ui={view:'Clark',tab:'today'};
 let groceryMode='all';
 let profileFormDirty=false;
@@ -272,7 +272,7 @@ function workoutMinutes(text){
   const t=String(text||'');
   const range=t.match(/(\d+)\s*[–-]\s*(\d+)\s*min/i);
   if(range)return (Number(range[1])+Number(range[2]))/2;
-  const all=[...t.matchAll(/(\d+)\s*[- ]?min/i)].map(m=>Number(m[1])).filter(Number.isFinite);
+  const all=[...t.matchAll(/(\d+)\s*[- ]?min/gi)].map(m=>Number(m[1])).filter(Number.isFinite);
   return all.length?Math.max(...all):30;
 }
 function workoutMet(text){
@@ -599,7 +599,14 @@ function programRunsOnDay(program,i){
   const text=(String(program?.days||'')+' '+String(program?.key_sessions||'')).toLowerCase();
   return dayTokens(i).some(t=>new RegExp('(^|[^a-z])'+t+'([^a-z]|$)','i').test(text));
 }
+// The bundled October labels also identify saved overrides. Keep those IDs
+// intact, but date recurring template entries in the current local week.
+function dayLabel(d,i){
+  if(d?.date && d.date!==DEFAULT_DATA.days[i]?.date)return d.date;
+  return menuDateForDay(d,i).toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'});
+}
 function menuDateForDay(d,i){
+  if(d?.date===DEFAULT_DATA.days[i]?.date)d=null;
   const m=String(d?.date||'').match(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2})\b/i);
   if(m){
     const months={jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11};
@@ -1478,7 +1485,10 @@ async function signIn(){
   if(!email||!password)return notice('#authMessage','Enter both email and password.',true);
   const {data,error}=await supabase.auth.signInWithPassword({email,password});
   if(error)return notice('#authMessage',error.message,true);
-  if(data?.session)await handleSession(data.session);
+  if(data?.session){
+    $('#loginPassword').value='';
+    queueSession(data.session);
+  }
 }
 async function signUp(){
   notice('#authMessage','');
@@ -2344,11 +2354,11 @@ function dayCard(d,i){
       const id=`${i}-${ui.view}`,isMine=ui.view===myView();
       const box=isMine?`<input class="check" type="checkbox" data-workout-check="${esc(id)}" ${workoutChecks()[id]?'checked':''} aria-label="Mark workout complete">`:'';
       const workout=plannedWorkoutFor(ui.view,i,d);
-      w=`<div class="work">${box}<b>Workout:</b> ${esc(workout)}</div>`;
+      w=`<div class="work">${box}<b>Workout:</b> ${esc(workout)}${isMine?`<div class="calorie-log today-workout-calories"><label>Peloton calories burned <input class="search" type="number" min="0" step="1" data-today-workout-calories value="${loggedWorkoutCalories(i,d)??''}"></label><button class="secondary" data-save-today-workout-calories>Save calories</button></div>`:''}</div>`;
     }
   }
   const drink=ui.view===myView()?renderDrinkPlanner(i):'';
-  return `<section class="card"><div class="dayhead"><div><h3>${esc(d.date)}</h3><div class="meta">Shared menu • ${esc(viewDisplayName(ui.view))} view</div></div>${i===todayIndex()?'<span class="badge">TODAY</span>':''}</div>${meal(d,i,'breakfast','Morning / breakfast')}${meal(d,i,'lunch','Lunch')}${meal(d,i,'afternoon',ui.view==='Elizabeth'?'Afternoon snack':'Afternoon')}${meal(d,i,'dinner','Dinner')}${drink}${w}<div class="prep"><b>Prep:</b> ${esc(dayPrepText(d,i,ui.view==='Both'?myView():ui.view))}</div></section>`;
+  return `<section class="card"><div class="dayhead"><div><h3>${esc(dayLabel(d,i))}</h3><div class="meta">Shared menu • ${esc(viewDisplayName(ui.view))} view</div></div>${i===todayIndex()?'<span class="badge">TODAY</span>':''}</div>${meal(d,i,'breakfast','Morning / breakfast')}${meal(d,i,'lunch','Lunch')}${meal(d,i,'afternoon',ui.view==='Elizabeth'?'Afternoon snack':'Afternoon')}${meal(d,i,'dinner','Dinner')}${drink}${w}<div class="prep"><b>Tonight’s prep:</b> ${menu().days[i+1]?esc(dayPrepText(menu().days[i+1],i+1,ui.view==='Both'?myView():ui.view)):'No following-day plan available.'}</div></section>`;
 }
 function renderToday(){
   const n=personal?.notes?.free_text||'',idx=todayIndex(),day=(Array.isArray(menu()?.days)?menu().days[idx]:null)||DEFAULT_DATA.days[idx];
@@ -2360,7 +2370,7 @@ function renderToday(){
   const hunger=ui.view===myView()?'<div class="card hunger-card"><h3>Still hungry?</h3><p class="small">Get a small add-on that fits your saved diet, dislikes and fasting window.</p><button class="secondary" id="hungerBtn">I’m still hungry — what can I eat?</button><div id="hungerResult"></div></div>':'';
   let todayCard='';
   try{todayCard=dayCard(day,idx);}catch(e){console.error('Today card fallback',e);todayCard=weekDayCard(day,idx);}
-  const trackingJump=ui.view===myView()?`<div class="card tracking-jump"><div class="dayhead"><div><h3>Calories & protein</h3><div class="small">Tracking is on its own page so Today stays focused on meals.</div></div><button class="primary" id="openTrackingBtn">Open Tracking</button></div></div>`:'';
+  const trackingJump=ui.view===myView()?`<div class="card tracking-jump"><div class="dayhead"><div><h3>Calories & protein</h3><div class="small">Today’s estimates and logged intake.</div></div><button class="primary" id="openTrackingBtn">Open Tracking</button></div></div>`:'';
   return todayCard+trackingJump+profileCard+groceryCard+hunger+`<div class="card"><h3>Private notes</h3><textarea id="notes" class="note" placeholder="Weights, BP, substitutions, workout notes…">${esc(n)}</textarea><p class="small">Only your signed-in account can read these notes.</p></div>`;
 }
 function rawWeekMealText(d,k){
@@ -2403,7 +2413,7 @@ function weekDayCard(d,i){
     const shownLabel=(ui.view==='Both'&&k==='breakfast'&&myView()==='Clark'&&personalProfile().intermittent_fasting)?`Breakfast — ${viewDisplayName('Elizabeth')}`:label;
     return `<div class="week-meal-row editable"><div><b>${shownLabel}</b>${actual?'<span class="badge ok-badge">ACTUAL</span>':''}${noCook?'<span class="badge ok-badge">NO COOK</span>':''}</div><span>${esc(displayPersonNames(text))}</span>${buttons}<div class="week-inline-editor" data-seasoning-editor-host="${i}-${k}"></div><div class="week-inline-editor" data-week-editor-host="${i}-${k}"></div></div>`;
   };
-  return `<section class="card week-menu-card"><div class="dayhead"><div><h3>${esc(d?.date||`Day ${i+1}`)}</h3><div class="meta">7-day menu • ${esc(viewDisplayName(ui.view))} view</div></div>${i===todayIndex()?'<span class="badge">TODAY</span>':''}</div>${row('Morning / breakfast','breakfast')}${row('Lunch','lunch')}${row(ui.view==='Elizabeth'?'Afternoon snack':'Afternoon','afternoon')}${row('Dinner','dinner')}<div class="prep"><b>Live prep:</b> ${esc(dayPrepText(d,i,person))}</div></section>`;
+  return `<section class="card week-menu-card"><div class="dayhead"><div><h3>${esc(dayLabel(d,i))}</h3><div class="meta">7-day menu • ${esc(viewDisplayName(ui.view))} view</div></div>${i===todayIndex()?'<span class="badge">TODAY</span>':''}</div>${row('Morning / breakfast','breakfast')}${row('Lunch','lunch')}${row(ui.view==='Elizabeth'?'Afternoon snack':'Afternoon','afternoon')}${row('Dinner','dinner')}<div class="prep"><b>Live prep:</b> ${esc(dayPrepText(d,i,person))}</div></section>`;
 }
 function renderTrackingMealLog(i,d){
   const labels={breakfast:'Breakfast',lunch:'Lunch',afternoon:'Afternoon snack',dinner:'Dinner'};
@@ -2424,7 +2434,7 @@ function renderTracking(){
     try{return fn();}
     catch(e){console.error('Tracking section failed',label,e);return `<div class="card"><h3>${esc(label)}</h3><p class="small save-warn">This section could not render: ${esc(e?.message||'Unknown error')}</p></div>`;}
   };
-  const header=`<div class="card"><div class="dayhead"><div><h2>Calories & protein tracking</h2><div class="small">Private to ${esc(myName())} • ${esc(d?.date||'Today')}</div></div><button class="ghost" id="backToTodayBtn">Back to Today</button></div><p class="small">Mark meals eaten on Today, then press <b>Track calories & sync</b> once. PomFit fills those meal estimates; use the meal fields only for corrections.</p></div>`;
+  const header=`<div class="card"><div class="dayhead"><div><h2>Calories & protein tracking</h2><div class="small">Private to ${esc(myName())} • ${esc(dayLabel(d,i))}</div></div><button class="ghost" id="backToTodayBtn">Back to Today</button></div><p class="small">Mark meals eaten on Today, then press <b>Track calories & sync</b> once. PomFit fills those meal estimates; use the meal fields only for corrections.</p></div>`;
   return header+safe('Track today’s meals',()=>renderMealTrackingCard(i,d))+safe('Meal details',()=>renderTrackingMealLog(i,d))+safe('Calories & protein totals',()=>renderEnergyDashboard(i,d));
 }
 function renderWeek(){
@@ -2444,7 +2454,9 @@ function prepInstructionForLiveMeal(d,i,person,slot,text){
 function renderPrep(){
   const person=ui.view==='Both'?myView():ui.view,days=(Array.isArray(menu()?.days)?menu().days:[]).slice(0,7);
   const checked=Object.fromEntries((Array.isArray(shared?.prep_tasks)?shared.prep_tasks:[]).map(x=>[x.id,!!x.checked]));
-  const cards=days.map((d,i)=>{
+  const cards=days.map((night,index)=>{
+    const i=index+1,d=days[i];
+    if(!d)return `<section class="card prep-live-card"><h3>${esc(dayLabel(night,index))} night</h3>No following-day plan available.</section>`;
     const meals=['breakfast','lunch','afternoon','dinner'].map(slot=>{
       const text=liveMealTextForPerson(d,slot,i,person);
       if(!text)return null;
@@ -2454,10 +2466,10 @@ function renderPrep(){
     }).filter(Boolean);
     const mealRows=meals.map(x=>`<div class="prep-meal-row detailed"><div><b>${x.slot==='breakfast'?'Breakfast':x.slot==='afternoon'?'Afternoon':x.slot[0].toUpperCase()+x.slot.slice(1)}</b>${x.noCook?'<span class="badge ok-badge">NO COOK</span>':''}</div><div><div class="prep-meal-name">${esc(displayPersonNames(x.text))}</div><div class="small prep-meal-instruction"><b>Prep:</b> ${esc(x.prep)}</div></div></div>`).join('');
     const id=`day-prep-${i}`;
-    return `<section class="card prep-live-card"><div class="dayhead"><div><h3>${esc(d?.date||`Day ${i+1}`)}</h3><div class="small">Each prep instruction below is generated from the meal shown directly above it.</div></div><input class="check" type="checkbox" data-prep="${id}" ${checked[id]?'checked':''} aria-label="Mark prep complete"></div>${mealRows}</section>`;
+    return `<section class="card prep-live-card"><div class="dayhead"><div><h3> ${esc(dayLabel(night,index))} night → ${esc(dayLabel(d,i))}</h3><div class="small">Each prep instruction below is generated from the meal shown directly above it.</div></div><input class="check" type="checkbox" data-prep="${id}" ${checked[id]?'checked':''} aria-label="Mark prep complete"></div>${mealRows}</section>`;
   }).join('');
   const generic=generatedPrepTasks().filter(x=>String(x.id).startsWith('prep-')).map(x=>`<li><input type="checkbox" data-prep="${esc(x.id)}" ${x.checked?'checked':''}><label class="${x.checked?'done':''}">${esc(x.text)}</label></li>`).join('');
-  return `<div class="card"><h2>Meal prep</h2><p class="small">Prep is rebuilt from the current live meals every time this page opens. A lunch chosen as no-prep is shown explicitly as <b>NO COOK</b> and will not inherit an older lunch instruction.</p></div>${cards}<div class="card"><h3>General prep</h3><p class="small">These are general household reminders, separate from the meal-specific instructions above.</p><ul class="list">${generic}</ul></div>`;
+  return `<div class="card"><h2>Meal prep</h2><p class="small">Each night prepares the following day’s live meals. A lunch chosen as no-prep is shown explicitly as <b>NO COOK</b> and will not inherit an older lunch instruction.</p></div>${cards}<div class="card"><h3>General prep</h3><p class="small">These are general household reminders, separate from the meal-specific instructions above.</p><ul class="list">${generic}</ul></div>`;
 }
 function renderGroceryBody(){
   const all=groceryActive().filter(x=>x&&typeof x==='object'&&x.id&&x.text);
@@ -2510,10 +2522,10 @@ function renderWorkout(){
       const id=`${i}-${p}`,box=isMe?`<input class="check" type="checkbox" data-workout-check="${esc(id)}" ${workoutChecks()[id]?'checked':''} aria-label="Mark workout complete">`:'';
       const workout=plannedWorkoutFor(p,i,d)||defaultWorkoutForPerson(p,d),burnLogged=isMe?loggedWorkoutCalories(i,d):null,burnEst=isMe?estimateWorkoutCalories(workout):0;
       const burn=isMe?`<div class="calorie-log"><label class="small">Calories burned <input class="search" type="number" min="0" step="1" data-workout-calories="${i}" value="${burnLogged??''}" placeholder="~${burnEst}"></label><button class="ghost" data-use-workout-calories="${i}" data-estimate="${burnEst}">Use ~${burnEst}</button></div>`:'';
-      return `<div class="card"><h3>${esc(d?.date||`Day ${i+1}`)}</h3><div class="work">${box}${esc(workout)}${burn}</div></div>`;
+      return `<div class="card"><h3>${esc(dayLabel(d,i))}</h3><div class="work">${box}${esc(workout)}${burn}</div></div>`;
     }catch(e){
       console.error('Workout card fallback',p,i,e);
-      return `<div class="card"><h3>${esc(d?.date||`Day ${i+1}`)}</h3><div class="work">${esc(defaultWorkoutForPerson(p,d))}</div></div>`;
+      return `<div class="card"><h3>${esc(dayLabel(d,i))}</h3><div class="work">${esc(defaultWorkoutForPerson(p,d))}</div></div>`;
     }
   }).join('');
   return `<div class="card"><h2>${esc(p)} workout</h2>${isMe?`<label class="toggle"><input type="checkbox" id="profileWorkout" ${profile?.workout_enabled!==false?'checked':''}> Workouts ON for ${esc(p)}</label><p class="small">Check off each workout when finished.</p>`:'<p class="small">You can view the plan, but only that person can mark a workout complete.</p>'}</div>${roadmap}<div class="weekgrid">${cards}</div>`;
@@ -2551,7 +2563,7 @@ function renderAccount(){
     <div class="metric"><b>Bark reminder</b><label class="toggle"><input type="checkbox" id="barkReminderToggle" ${barkEnabled()?'checked':''}> Bark if today's meals or workout are incomplete</label><label class="small">Reminder time <input id="barkReminderTime" type="time" value="${esc(barkTime())}"></label><button class="ghost" id="testBarkBtn">Test ${esc(pomName())}'s bark</button><div class="small">Off by default. Bark works while PomFit is open or brought to the foreground.</div></div>
     <div class="metric"><b>Report a bug</b><button class="secondary" id="reportBugBtn">Report a bug</button><div class="small">PomFit attaches only technical context: app version, page/view, browser and screen size. It does not attach your weight, meal history, notes, food preferences or other private profile data.</div><div id="bugReportHost"></div></div>
     <div class="metric"><b>App tour</b><button class="secondary" id="replayTourBtn">Replay app tour</button><div class="small">Your Pom will walk through Profile, meals, workouts, shared tools and reminders.</div></div>
-    <div class="metric"><b>App version</b>PomFit v83<div class="small">Use “Update PomFit” whenever you want to refresh to the newest published build.</div></div>
+    <div class="metric"><b>App version</b>PomFit v84<div class="small">Use “Update PomFit” whenever you want to refresh to the newest published build.</div></div>
   </div><button class="secondary" id="updateAppBtn">Update PomFit</button><button class="ghost" id="signOutBtn">Sign out</button></div>`;
 }
 function render(){
@@ -2570,6 +2582,49 @@ function render(){
   try{$('#content').innerHTML=(pages[ui.tab]||renderToday)();}
   catch(e){console.error('Page render failed',ui.tab,e);$('#content').innerHTML=`<div class="card"><h2>PomFit page error</h2><p>This page could not render, but the rest of PomFit is still available.</p><p class="small">${esc(e?.message||'Unknown render error')}</p></div>`;}
   bindDynamic();
+  enhance(++renderId).catch(console.error);
+}
+let renderId=0, savingToday=false;
+async function enhance(id){
+  const root=$('#content');
+  const current=()=>id===renderId&&session&&shared;
+  const run=(module,apply)=>module.then(m=>{if(current())apply(m);}).catch(console.error);
+  run(import('./portions.js?v=84'),m=>m.portions({root,esc,names:[viewDisplayName('Clark'),hasSecondMember()?viewDisplayName('Elizabeth'):null]}));
+  if(ui.tab!=='today'||ui.view!==myView())return;
+  const i=todayIndex(),d=menu().days[i],key=isoDateForDay(i,d),uid=session.user.id;
+  async function save(label,change){
+    if(!current()||savingToday)return;
+    if(i!==todayIndex()||key!==isoDateForDay(i,menu().days[i])){
+      render();
+      return syncMsg('Day changed. Please check today’s entry and try again.');
+    }
+    savingToday=true;
+    try{
+      const log={...energyLog()},day={...log[key]};
+      change(day);
+      log[key]=day;
+      const r=await supabase.rpc('save_my_setting',{p_key:'energy_log',p_value:log});
+      if(session?.user.id!==uid)return;
+      if(r.error)throw r.error;
+      personal={...personal,settings:{...personal.settings,energy_log:log}};
+      if(ui.tab==='today')render();
+      syncMsg('Saved · '+label);
+    }catch(e){if(session?.user.id===uid)syncMsg('Could not save · '+e.message);}
+    finally{savingToday=false;}
+  }
+  const button=root.querySelector('[data-save-today-workout-calories]');
+  if(button)button.onclick=()=>{
+    const field=root.querySelector('[data-today-workout-calories]');
+    if(field.value===''||!field.reportValidity())return syncMsg('Enter whole calories burned.');
+    save('Peloton calories',day=>{day.workout_calories=field.valueAsNumber;});
+  };
+  const remaining=energyRemaining(i,d);
+  run(import('./sync-hotfix.js?v=84'),m=>m.summary({root,energy:{
+    remaining,target:calorieTargetForDay(i,d),eaten:foodCaloriesLogged(i,d),
+    burn:workoutCaloriesForTarget(i,d),actual:loggedWorkoutCalories(i,d)!==null,
+    pTarget:proteinTargetForDay(i,d),pEaten:proteinLogged(i,d),pRemaining:proteinRemaining(i,d)
+  }}));
+  run(import('./calorie-gap.js?v=84'),m=>m.suggestions({root,remaining,profile:personalProfile(),save}));
 }
 async function saveSettingAtomic(key,value){
   const r=await supabase.rpc('save_my_setting',{p_key:key,p_value:value});
@@ -2843,7 +2898,7 @@ function bindDynamic(){
       render();
     }catch(e){if(status)status.textContent='Meal tracking failed: '+e.message;}
   });
-  $$('[data-prep]').forEach(x=>x.onchange=()=>{saveShared({prep_tasks:prep().map(t=>t.id===x.dataset.prep?{...t,checked:x.checked}:t)});x.nextElementSibling.classList.toggle('done',x.checked);});
+  $$('[data-prep]').forEach(x=>x.onchange=()=>{saveShared({prep_tasks:prep().map(t=>t.id===x.dataset.prep?{...t,checked:x.checked}:t)});x.nextElementSibling?.classList.toggle('done',x.checked);});
   $$('[data-g]').forEach(x=>x.onchange=async()=>{
     const updated=groceries().map(t=>t.id===x.dataset.g?{...t,checked:x.checked,unavailable:x.checked?false:t.unavailable}:t);
     await saveShared({groceries:updated});
@@ -3144,7 +3199,12 @@ function bindDynamic(){
 
 if($('#showSignupBtn'))$('#showSignupBtn').onclick=()=>{$('#loginPanel')?.classList.add('hidden');$('#signupPanel')?.classList.remove('hidden');};
 if($('#showLoginBtn'))$('#showLoginBtn').onclick=()=>{$('#signupPanel')?.classList.add('hidden');$('#loginPanel')?.classList.remove('hidden');};
-if($('#signInBtn'))$('#signInBtn').onclick=signIn;
+$('#signInBtn').onclick=async()=>{
+  const btn=$('#signInBtn');
+  btn.disabled=true;
+  try{await signIn();}catch(e){notice('#authMessage',e.message,true);}
+  finally{btn.disabled=false;}
+};
 if($('#signUpBtn'))$('#signUpBtn').onclick=signUp;
 if($('#createHouseholdBtn'))$('#createHouseholdBtn').onclick=createHousehold;
 if($('#joinHouseholdBtn'))$('#joinHouseholdBtn').onclick=joinHousehold;
@@ -3155,9 +3215,29 @@ if($('#workoutToggle'))$('#workoutToggle').onchange=async e=>{if(ui.view===myVie
 if($('#profileBtn'))$('#profileBtn').onclick=()=>{profileFormDirty=false;ui.tab='profile';render();};
 if($('#accountBtn'))$('#accountBtn').onclick=()=>{ui.tab='account';render();};
 
-supabase.auth.onAuthStateChange((_event,s)=>handleSession(s));
-const {data:{session:initial}}=await supabase.auth.getSession();await handleSession(initial);
-if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register(`./sw.js?v=${APP_VERSION}`,{updateViaCache:'none'}).then(r=>r.update()).catch(console.error);
+// Never wait for database calls inside Supabase's auth callback.
+let authVersion=0,authQueue=Promise.resolve();
+function queueSession(next){
+  const version=++authVersion;
+  if(!next){
+    $('#loginPassword').value='';
+    show('authShell');
+    $('#content').replaceChildren();
+    ++renderId;
+  }
+  setTimeout(()=>{
+    authQueue=authQueue.then(async()=>{
+      if(version!==authVersion)return;
+      if(next&&session?.user.id===next.user.id&&$('#authShell').classList.contains('hidden')){
+        session=next;
+        return;
+      }
+      await handleSession(next);
+    }).catch(e=>notice('#authMessage',e.message,true));
+  },0);
+}
+supabase.auth.onAuthStateChange((_event,s)=>{queueSession(s);});
+if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register(`./sw.js?v=${APP_VERSION}`,{updateViaCache:'none'}).then(r=>r?.update()).catch(console.error);
 setInterval(()=>maybeBarkReminder().catch(console.error),60000);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')maybeBarkReminder().catch(console.error);});
 setTimeout(()=>maybeBarkReminder().catch(console.error),1500);

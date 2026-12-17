@@ -1,9 +1,9 @@
-(()=>{
-  const root=document.getElementById('content');
+export function portions({root,names,esc}){
+
   if(!root)return;
 
   function namedOz(text,name){
-    const rx=new RegExp(name+'\\s*(\\d+(?:\\.\\d+)?)\\s*oz','i');
+    const rx=new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\s*(\\d+(?:\\.\\d+)?)\\s*oz','i');
     const m=String(text||'').match(rx);
     return m?Number(m[1]):null;
   }
@@ -12,14 +12,14 @@
   }
   function guide(text,slot){
     if(!hasProtein(text))return '';
-    let clark=namedOz(text,'Clark'),elizabeth=namedOz(text,'Elizabeth');
+    let clark=namedOz(text,names[0]),elizabeth=names[1]?namedOz(text,names[1]):0;
     if(slot==='dinner'){
       clark=clark??7;elizabeth=elizabeth??5;
     }else if(slot==='lunch'){
       clark=clark??6;elizabeth=elizabeth??4;
     }else return '';
     const total=clark+elizabeth;
-    return `<div class="portion-guide"><b>Serving amounts:</b> Clark ${clark} oz cooked protein • Elizabeth ${elizabeth} oz cooked protein • <b>${total} oz cooked total</b><br><span class="small">Vegetables: about 1–1½ cups each. Use any starch/extra side only if it is listed for that person.</span></div>`;
+    return `<div class="portion-guide"><b>Serving amounts:</b> ${esc(names[0])} ${clark} oz cooked protein ${names[1]?`• ${esc(names[1])} ${elizabeth} oz cooked protein`:""} • <b>${total} oz cooked total</b><br><span class="small">Vegetables: about 1–1½ cups each. Use any starch/extra side only if it is listed for that person.</span></div>`;
   }
   function apply(){
     root.querySelectorAll('.meal').forEach(el=>{
@@ -59,8 +59,5 @@
       if(mix)mix.insertAdjacentHTML('afterend','<p class="small recipe-scale-note"><b>For two:</b> use the mix as written unless it explicitly says “per person.”</p>');
     });
   }
-  const observer=new MutationObserver(()=>apply());
-  observer.observe(root,{childList:true,subtree:true});
-  window.addEventListener('DOMContentLoaded',apply);
-  setTimeout(apply,0);
-})();
+  apply();
+}
